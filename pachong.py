@@ -75,10 +75,10 @@ class PachongCrawler:
         """Load already seen URLs for deduplication."""
         pass  # Will implement later
 
-    def _random_delay(self) -> None:
+    async def _random_delay(self) -> None:
         """Random delay between requests."""
         delay = random.uniform(self.min_delay, self.max_delay)
-        time.sleep(delay)
+        await asyncio.sleep(delay)
 
     def _get_next_proxy(self) -> Optional[str]:
         """Get next proxy from rotation, skipping recently failed ones.
@@ -167,46 +167,102 @@ class PachongCrawler:
             # If we can't fetch robots.txt, default to allow
             return True
 
-    async def _fetch_page(self, url: str) -> str:
-        """Fetch page with StealthyFetcher or FetchMode."""
-        pass  # Will implement later
+    async def _fetch_page(self, url: str) -> Optional[str]:
+        """Fetch page content using StealthyFetcher.
+
+        Uses proxy rotation and random delay.
+        """
+        # Check robots.txt first
+        if not self._check_robots(url):
+            print(f"[Robots] Disallowed: {url}")
+            return None
+
+        # Deduplication
+        if self.enable_deduplication and url in self._seen_urls:
+            print(f"[Dedupe] Already crawled: {url}")
+            return None
+
+        await self._random_delay()
+        proxy = self._get_next_proxy()
+
+        try:
+            if self._fetcher is None:
+                # Initialize StealthyFetcher
+                fetcher_kwargs = {}
+                if self.chrome_path:
+                    fetcher_kwargs['browser_executable'] = self.chrome_path
+
+                self._fetcher = StealthyFetcher(**fetcher_kwargs)
+
+            if self.use_stealth:
+                # Full stealth mode with browser
+                response = await self._fetcher.async_fetch(
+                    url,
+                    proxy=proxy,
+                    headless=True
+                )
+            else:
+                # Lightweight fetch mode
+                response = await asyncio.to_thread(
+                    self._fetcher.fetch,
+                    url,
+                    proxy=proxy,
+                    fetch_mode=FetchMode.FAST_MODE
+                )
+
+            if self.enable_deduplication:
+                self._seen_urls.add(url)
+
+            return response.text
+
+        except Exception as e:
+            print(f"[Fetch] Error fetching {url}: {str(e)}")
+            if proxy:
+                self._mark_proxy_failed(proxy)
+            return None
 
     def _save_result(self, platform: str, keyword: str, data: Dict) -> None:
         """Save result to all configured output formats."""
         pass  # Will implement later
 
     # Platform crawlers - will add each in separate tasks
-    def crawl_wechat(self, urls_or_keywords: List[str]) -> List[Dict]:
+    async def crawl_wechat(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl WeChat public accounts."""
         raise NotImplementedError("WeChat crawling not implemented")
 
-    def crawl_xiaohongshu(self, urls_or_keywords: List[str]) -> List[Dict]:
+    async def crawl_xiaohongshu(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Xiaohongshu notes."""
         raise NotImplementedError("Xiaohongshu crawling not implemented")
 
-    def crawl_douyin(self, urls_or_keywords: List[str]) -> List[Dict]:
+    async def crawl_douyin(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Douyin videos."""
         raise NotImplementedError("Douyin crawling not implemented")
 
-    def crawl_kuaishou(self, urls_or_keywords: List[str]) -> List[Dict]:
+    async def crawl_kuaishou(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Kuaishou videos."""
         raise NotImplementedError("Kuaishou crawling not implemented")
 
-    def crawl_taobao(self, urls_or_keywords: List[str]) -> List[Dict]:
+    async def crawl_taobao(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Taobao products."""
         raise NotImplementedError("Taobao crawling not implemented")
 
-    def crawl_jd(self, urls_or_keywords: List[str]) -> List[Dict]:
+    async def crawl_jd(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl JD products."""
         raise NotImplementedError("JD crawling not implemented")
 
-    def crawl_bilibili(self, urls_or_keywords: List[str]) -> List[Dict]:
+    async def crawl_bilibili(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Bilibili videos."""
         raise NotImplementedError("Bilibili crawling not implemented")
 
     async def close(self) -> None:
         """Close browser and cleanup."""
-        if self._browser:
-            await self._browser.close()
         if self._fetcher:
             await self._fetcher.async_close()
+        self._fetcher = None
+
+    def run(self, crawler_method, *args, **kwargs) -> List[Dict]:
+        """Synchronous wrapper to run async crawler.
+
+        Usage: crawler.run(crawler.crawl_xiaohongshu, ["keyword"])
+        """
+        return asyncio.run(crawler_method(*args, **kwargs))
