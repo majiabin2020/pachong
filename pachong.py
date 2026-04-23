@@ -390,15 +390,12 @@ class PachongCrawler:
     async def crawl_bilibili(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Bilibili by keywords or URLs.
 
-        Currently supports: search by keyword, get basic info.
+        Uses Bilibili public search API for better results when searching by keyword.
         """
         results = []
 
         for keyword_or_url in urls_or_keywords:
-            # Check if input is a direct video URL or keyword
-            is_direct_url = keyword_or_url.startswith('http')
-
-            if is_direct_url:
+            if keyword_or_url.startswith('http'):
                 # Direct video page parsing
                 url = keyword_or_url
                 html = await self._fetch_page(url)
@@ -445,61 +442,50 @@ class PachongCrawler:
                 except Exception as e:
                     print(f"[Bilibili] Error parsing video page: {e}")
             else:
-                # Search results parsing
-                url = f"https://search.bilibili.com/all?keyword={keyword_or_url}"
-                html = await self._fetch_page(url)
+                # Use Bilibili API for search - much better results than web scraping
+                api_url = f"https://api.bilibili.com/x/web-interface/search/all?keyword={keyword_or_url}&page=1"
+                html = await self._fetch_page(api_url)
                 if not html:
                     continue
 
                 try:
-                    soup = BeautifulSoup(html, 'lxml')
-
-                    # Find video cards in search results
-                    video_cards = soup.select('.video-card')
-                except Exception as e:
-                    print(f"[Bilibili] Error parsing search page: {e}")
-                    continue
-
-                previous_length = len(results)
-                for card in video_cards:
-                    try:
-                        title_elem = card.select_one('.title')
-                        title = title_elem.get_text(strip=True) if title_elem else ''
-
-                        link_elem = card.select_one('a')
-                        if link_elem:
-                            href = link_elem.get('href')
-                            if href.startswith('//'):
-                                link = 'https:' + href
-                            elif href.startswith('http'):
-                                link = href
-                            else:
-                                link = 'https://www.bilibili.com' + href
-                        else:
-                            link = ''
-
-                        author_elem = card.select_one('.up-name')
-                        author = author_elem.get_text(strip=True) if author_elem else ''
-
-                        play_elem = card.select_one('.play-icon')
-                        play_count = play_elem.get_text(strip=True) if play_elem else ''
-
-                        result = {
-                            'title': title,
-                            'url': link,
-                            'author': author,
-                            'play_count': play_count,
-                            'keyword': keyword_or_url,
-                            'platform': 'bilibili',
-                        }
-
-                        self._save_result('bilibili', keyword_or_url, result)
-                        results.append(result)
-                    except Exception as e:
-                        print(f"[Bilibili] Error parsing card: {e}")
+                    data = json.loads(html)
+                    if data.get('code') != 0:
+                        print(f"[Bilibili] API error: {data.get('message')}")
                         continue
 
-                print(f"[Bilibili] Crawled {len(results) - previous_length} results for keyword: {keyword_or_url}")
+                    videos = data.get('data', {}).get('result', {}).get('video', [])
+                    previous_length = len(results)
+
+                    for video in videos:
+                        try:
+                            result = {
+                                'aid': video.get('aid'),
+                                'bvid': video.get('bvid'),
+                                'title': video.get('title'),
+                                'description': video.get('description'),
+                                'author': video.get('author'),
+                                'mid': video.get('mid'),
+                                'play': video.get('play'),
+                                'video_review': video.get('video_review'),
+                                'duration': video.get('duration'),
+                                'pubdate': video.get('pubdate'),
+                                'url': f"https://www.bilibili.com/video/{video.get('bvid')}",
+                                'pic': video.get('pic'),
+                                'keyword': keyword_or_url,
+                                'platform': 'bilibili',
+                            }
+
+                            self._save_result('bilibili', keyword_or_url, result)
+                            results.append(result)
+                        except Exception as e:
+                            print(f"[Bilibili] Error parsing API result: {e}")
+                            continue
+
+                    print(f"[Bilibili] Crawled {len(results) - previous_length} results for keyword: {keyword_or_url}")
+                except Exception as e:
+                    print(f"[Bilibili] Error parsing API response: {e}")
+                    continue
 
         return results
 
