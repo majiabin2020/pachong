@@ -192,10 +192,11 @@ class PachongCrawler:
             # If we can't fetch robots.txt, default to allow
             return True
 
-    async def _fetch_page(self, url: str) -> Optional[str]:
+    async def _fetch_page(self, url: str, cookie: Optional[str] = None) -> Optional[str]:
         """Fetch page content using StealthyFetcher.
 
-        Uses proxy rotation and random delay.
+        Uses proxy rotation, cookie pool, and random delay.
+        Returns None if login is detected (cookie invalid).
         """
         # Check robots.txt first
         if not self._check_robots(url):
@@ -219,12 +220,20 @@ class PachongCrawler:
 
                 self._fetcher = StealthyFetcher(**fetcher_kwargs)
 
+            # Build headers with cookie if provided
+            extra_kwargs = {}
+            if cookie:
+                extra_kwargs['headers'] = {
+                    'Cookie': cookie
+                }
+
             if self.use_stealth:
                 # Full stealth mode with browser
                 response = await self._fetcher.async_fetch(
                     url,
                     proxy=proxy,
-                    headless=True
+                    headless=True,
+                    **extra_kwargs
                 )
             else:
                 # Lightweight fetch mode
@@ -232,13 +241,23 @@ class PachongCrawler:
                     self._fetcher.fetch,
                     url,
                     proxy=proxy,
-                    fetch_mode=FetchMode.FAST_MODE
+                    fetch_mode=FetchMode.FAST_MODE,
+                    **extra_kwargs
                 )
+
+            # Check for login prompts indicating invalid cookie
+            content = response.text
+            login_keywords = ["需要登录", "请登录", "扫码登录", "登录后查看"]
+            if any(keyword in content for keyword in login_keywords):
+                print(f"[Cookie] Login required detected for {url}, marking cookie invalid")
+                if cookie:
+                    self._mark_cookie_invalid(cookie)
+                return None
 
             if self.enable_deduplication:
                 self._seen_urls.add(url)
 
-            return response.text
+            return content
 
         except Exception as e:
             print(f"[Fetch] Error fetching {url}: {str(e)}")
@@ -363,9 +382,125 @@ class PachongCrawler:
         conn.close()
 
     # Platform crawlers - will add each in separate tasks
-    async def crawl_wechat(self, urls_or_keywords: List[str]) -> List[Dict]:
-        """Crawl WeChat public accounts."""
-        raise NotImplementedError("WeChat crawling not implemented")
+    async def crawl_wechat(self, urls: List[str]) -> List[Dict]:
+        """Crawl WeChat public account articles.
+
+        Requires authenticated cookie from mp.weixin.qq.com.
+        Supports:
+        - Search/collection page (multiple articles): loop over .weui_media_box elements
+        - Direct article URL (single article): process .rich_media as one article
+        """
+        results = []
+
+        for url in urls:
+            # All inputs are URLs - WeChat requires authentication for search
+            # Get fresh cookie for each request (previous may have been marked invalid)
+            cookie = self._get_next_cookie()
+            html = await self._fetch_page(url, cookie=cookie)
+            if not html:
+                continue
+
+            try:
+                soup = BeautifulSoup(html, 'lxml')
+                page_results = []
+
+                # Case 1: Multiple articles on search/collection page
+                collection_articles = soup.select('.weui_media_box')
+                if collection_articles:
+                    for article in collection_articles:
+                        try:
+                            title_elem = article.select_one('.weui_media_title')
+                            title = title_elem.get_text(strip=True) if title_elem else ''
+
+                            link_elem = article.select_one('a[href*="mp.weixin.qq.com/s/"]')
+                            if not link_elem:
+                                continue  # Skip if no article link found
+                            link = link_elem.get('href')
+                            if link and not link.startswith('http'):
+                                link = 'https://mp.weixin.qq.com' + link
+
+                            # Author is usually in .weui_media_author or first .weui_media_extra_info
+                            author_elem = article.select_one('.weui_media_author')
+                            if not author_elem:
+                                author_elems = article.select('.weui_media_extra_info')
+                                author_elem = author_elems[0] if len(author_elems) > 0 else None
+                            author = author_elem.get_text(strip=True) if author_elem else ''
+
+                            # Date is usually in .weui_media_dt or second .weui_media_extra_info
+                            date_elem = article.select_one('.weui_media_dt')
+                            if not date_elem:
+                                date_elems = article.select('.weui_media_extra_info')
+                                date_elem = date_elems[1] if len(date_elems) > 1 else None
+                            publish_date = date_elem.get_text(strip=True) if date_elem else ''
+
+                            # Collection pages don't have full content
+                            content = ''
+
+                            result = {
+                                'title': title,
+                                'url': link,
+                                'author': author,
+                                'publish_date': publish_date,
+                                'content_preview': content,
+                                'keyword': url,
+                                'platform': 'wechat',
+                            }
+
+                            self._save_result('wechat', url, result)
+                            page_results.append(result)
+                        except Exception as e:
+                            print(f"[WeChat] Error parsing collection article: {e}")
+                            continue
+
+                # Case 2: Direct article page - single article
+                else:
+                    rich_media = soup.select_one('.rich_media')
+                    if rich_media:
+                        try:
+                            title_elem = rich_media.select_one('.rich_media_title')
+                            title = title_elem.get_text(strip=True) if title_elem else ''
+
+                            # Direct article URL - use the page URL
+                            link = url
+
+                            author_elem = rich_media.select_one('.rich_media_meta_text')
+                            author = author_elem.get_text(strip=True) if author_elem else ''
+
+                            date_elem = rich_media.select_one('#post-date')
+                            publish_date = date_elem.get_text(strip=True) if date_elem else ''
+
+                            content_elem = rich_media.select_one('.rich_media_content')
+                            if content_elem:
+                                full_content = content_elem.get_text(strip=True)
+                                if len(full_content) > 500:
+                                    content = full_content[:500] + '...'
+                                else:
+                                    content = full_content
+                            else:
+                                content = ''
+
+                            result = {
+                                'title': title,
+                                'url': link,
+                                'author': author,
+                                'publish_date': publish_date,
+                                'content_preview': content,
+                                'keyword': url,
+                                'platform': 'wechat',
+                            }
+
+                            self._save_result('wechat', url, result)
+                            page_results.append(result)
+                        except Exception as e:
+                            print(f"[WeChat] Error parsing single article: {e}")
+
+                results.extend(page_results)
+                print(f"[WeChat] Crawled {len(page_results)} articles from {url}")
+            except Exception as e:
+                print(f"[WeChat] Error parsing page: {e}")
+
+        print(f"[WeChat] Total crawled: {len(results)} results")
+        return results
 
     async def crawl_xiaohongshu(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Xiaohongshu notes."""
