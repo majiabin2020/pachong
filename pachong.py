@@ -388,8 +388,120 @@ class PachongCrawler:
         raise NotImplementedError("JD crawling not implemented")
 
     async def crawl_bilibili(self, urls_or_keywords: List[str]) -> List[Dict]:
-        """Crawl Bilibili videos."""
-        raise NotImplementedError("Bilibili crawling not implemented")
+        """Crawl Bilibili by keywords or URLs.
+
+        Currently supports: search by keyword, get basic info.
+        """
+        results = []
+
+        for keyword_or_url in urls_or_keywords:
+            # Check if input is a direct video URL or keyword
+            is_direct_url = keyword_or_url.startswith('http')
+
+            if is_direct_url:
+                # Direct video page parsing
+                url = keyword_or_url
+                html = await self._fetch_page(url)
+                if not html:
+                    continue
+
+                try:
+                    soup = BeautifulSoup(html, 'lxml')
+
+                    # Extract video page title
+                    title_elem = soup.select_one('h1.video-title') or soup.select_one('.tit')
+                    title = title_elem.get_text(strip=True) if title_elem else ''
+
+                    # Extract description
+                    desc_elem = soup.select_one('.desc-info') or soup.select_one('#v_desc') or soup.select_one('.video-desc')
+                    description = desc_elem.get_text(strip=True) if desc_elem else ''
+
+                    # Extract author/UP name
+                    author_elem = soup.select_one('.up-name') or soup.select_one('.username') or soup.select_one('.name')
+                    author = author_elem.get_text(strip=True) if author_elem else ''
+
+                    # Extract view count
+                    view_elem = soup.select_one('.view-text') or soup.select_one('.play-info .play') or soup.select_one('#view_count')
+                    view_count = view_elem.get_text(strip=True) if view_elem else ''
+
+                    # Extract like count
+                    like_elem = soup.select_one('.like') or soup.select_one('.video-like .info-text') or soup.select_one('#like_count')
+                    like_count = like_elem.get_text(strip=True) if like_elem else ''
+
+                    result = {
+                        'title': title,
+                        'description': description,
+                        'author': author,
+                        'view_count': view_count,
+                        'like_count': like_count,
+                        'url': url,
+                        'keyword': keyword_or_url,
+                        'platform': 'bilibili',
+                    }
+
+                    self._save_result('bilibili', keyword_or_url, result)
+                    results.append(result)
+                    print(f"[Bilibili] Crawled video: {title}")
+                except Exception as e:
+                    print(f"[Bilibili] Error parsing video page: {e}")
+            else:
+                # Search results parsing
+                url = f"https://search.bilibili.com/all?keyword={keyword_or_url}"
+                html = await self._fetch_page(url)
+                if not html:
+                    continue
+
+                try:
+                    soup = BeautifulSoup(html, 'lxml')
+
+                    # Find video cards in search results
+                    video_cards = soup.select('.video-card')
+                except Exception as e:
+                    print(f"[Bilibili] Error parsing search page: {e}")
+                    continue
+
+                previous_length = len(results)
+                for card in video_cards:
+                    try:
+                        title_elem = card.select_one('.title')
+                        title = title_elem.get_text(strip=True) if title_elem else ''
+
+                        link_elem = card.select_one('a')
+                        if link_elem:
+                            href = link_elem.get('href')
+                            if href.startswith('//'):
+                                link = 'https:' + href
+                            elif href.startswith('http'):
+                                link = href
+                            else:
+                                link = 'https://www.bilibili.com' + href
+                        else:
+                            link = ''
+
+                        author_elem = card.select_one('.up-name')
+                        author = author_elem.get_text(strip=True) if author_elem else ''
+
+                        play_elem = card.select_one('.play-icon')
+                        play_count = play_elem.get_text(strip=True) if play_elem else ''
+
+                        result = {
+                            'title': title,
+                            'url': link,
+                            'author': author,
+                            'play_count': play_count,
+                            'keyword': keyword_or_url,
+                            'platform': 'bilibili',
+                        }
+
+                        self._save_result('bilibili', keyword_or_url, result)
+                        results.append(result)
+                    except Exception as e:
+                        print(f"[Bilibili] Error parsing card: {e}")
+                        continue
+
+                print(f"[Bilibili] Crawled {len(results) - previous_length} results for keyword: {keyword_or_url}")
+
+        return results
 
     async def close(self) -> None:
         """Close browser and cleanup."""
