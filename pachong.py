@@ -81,24 +81,91 @@ class PachongCrawler:
         time.sleep(delay)
 
     def _get_next_proxy(self) -> Optional[str]:
-        """Get next proxy from rotation."""
-        pass  # Will implement later
+        """Get next proxy from rotation, skipping recently failed ones.
+
+        Order of precedence: custom_getter -> provider -> static list
+        """
+        # Custom getter has highest priority
+        if self.custom_proxy_getter:
+            try:
+                return self.custom_proxy_getter()
+            except Exception:
+                pass
+
+        # Proxy provider (API-based) not yet implemented, will add later
+        # For now fall back to static list
+
+        if not self.proxies:
+            return None
+
+        # Try to find a working proxy
+        attempts = 0
+        while attempts < len(self.proxies):
+            self._proxy_index = (self._proxy_index + 1) % len(self.proxies)
+            proxy = self.proxies[self._proxy_index]
+
+            # Check if proxy is in cooldown
+            if proxy in self._failed_proxies:
+                fail_time = self._failed_proxies[proxy]
+                # Cooldown for 10 minutes
+                if time.time() - fail_time < 600:
+                    attempts += 1
+                    continue
+                else:
+                    # Remove from failed after cooldown
+                    del self._failed_proxies[proxy]
+
+            return proxy
+
+        return None
 
     def _mark_proxy_failed(self, proxy: str) -> None:
-        """Mark proxy as failed, will retry after cooldown."""
-        pass  # Will implement later
+        """Mark proxy as failed, will retry after 10 minutes cooldown."""
+        if proxy:
+            self._failed_proxies[proxy] = time.time()
 
     def _get_next_cookie(self) -> Optional[str]:
-        """Get next cookie from pool."""
-        pass  # Will implement later
+        """Get next cookie from rotation pool."""
+        if not self.cookie_pool:
+            return None
+
+        attempts = 0
+        while attempts < len(self.cookie_pool):
+            self._cookie_index = (self._cookie_index + 1) % len(self.cookie_pool)
+            cookie = self.cookie_pool[self._cookie_index]
+
+            if cookie in self._invalid_cookies:
+                attempts += 1
+                continue
+
+            return cookie
+
+        return None
 
     def _mark_cookie_invalid(self, cookie: str) -> None:
-        """Mark cookie as invalid."""
-        pass  # Will implement later
+        """Mark cookie as invalid and won't use it again."""
+        self._invalid_cookies.add(cookie)
 
     def _check_robots(self, url: str) -> bool:
-        """Check if URL is allowed by robots.txt."""
-        pass  # Will implement later
+        """Check if URL is allowed by robots.txt.
+
+        Returns True if allowed or respect_robots is False.
+        """
+        if not self.respect_robots:
+            return True
+
+        try:
+            from urllib.parse import urlparse
+            parsed = urlparse(url)
+            base_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
+
+            rp = RobotFileParser()
+            rp.set_url(base_url)
+            rp.read()
+            return rp.can_fetch("*", url)
+        except Exception:
+            # If we can't fetch robots.txt, default to allow
+            return True
 
     async def _fetch_page(self, url: str) -> str:
         """Fetch page with StealthyFetcher or FetchMode."""
