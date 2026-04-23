@@ -3,6 +3,7 @@ import random
 import time
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime
 from typing import List, Dict, Optional, Union, Callable, Set
@@ -72,8 +73,32 @@ class PachongCrawler:
             os.makedirs(self.output_dir)
 
     def _load_seen_urls(self) -> None:
-        """Load already seen URLs for deduplication."""
-        pass  # Will implement later
+        """Load already crawled URLs from SQLite for deduplication."""
+        if not self.enable_deduplication or 'sqlite' not in self.output_formats:
+            return
+
+        db_path = os.path.join(self.output_dir, 'crawler.db')
+        if not os.path.exists(db_path):
+            return
+
+        try:
+            conn = sqlite3.connect(db_path)
+            cursor = conn.cursor()
+            # Get all tables that exist
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = cursor.fetchall()
+
+            for (table_name,) in tables:
+                try:
+                    cursor.execute(f"SELECT url FROM {table_name} WHERE url IS NOT NULL")
+                    for (url,) in cursor.fetchall():
+                        self._seen_urls.add(url)
+                except sqlite3.OperationalError:
+                    pass  # Table doesn't have url column, skip
+
+            conn.close()
+        except Exception:
+            pass  # Ignore errors loading
 
     async def _random_delay(self) -> None:
         """Random delay between requests."""
@@ -222,8 +247,120 @@ class PachongCrawler:
             return None
 
     def _save_result(self, platform: str, keyword: str, data: Dict) -> None:
-        """Save result to all configured output formats."""
-        pass  # Will implement later
+        """Save single result to all configured output formats."""
+        platform_dir = os.path.join(self.output_dir, platform)
+
+        if not os.path.exists(platform_dir):
+            os.makedirs(platform_dir)
+
+        # Add metadata
+        data['_crawled_at'] = datetime.now().isoformat()
+        data['_keyword'] = keyword
+
+        self._results.append(data)
+
+        # Save to each format
+        if 'excel' in self.output_formats:
+            self._save_to_excel(platform_dir, platform, keyword, data)
+
+        if 'jsonl' in self.output_formats:
+            self._save_to_jsonl(platform_dir, platform, keyword, data)
+
+        if 'sqlite' in self.output_formats:
+            self._save_to_sqlite(platform, data)
+
+    def _save_to_excel(self, platform_dir: str, platform: str, keyword: str, data: Dict) -> None:
+        """Save result to Excel file. Creates file if doesn't exist."""
+        filename = f"{platform}_{keyword}.xlsx"
+        filepath = os.path.join(platform_dir, filename)
+
+        # If file doesn't exist, create with headers and first row
+        if not os.path.exists(filepath):
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            # Write headers from dict keys
+            headers = list(data.keys())
+            for col_idx, header in enumerate(headers, 1):
+                ws.cell(row=1, column=col_idx, value=header)
+            # Write first row
+            for col_idx, key in enumerate(headers, 1):
+                value = data[key]
+                if isinstance(value, (list, dict)):
+                    value = json.dumps(value, ensure_ascii=False)
+                ws.cell(row=2, column=col_idx, value=value)
+            wb.save(filepath)
+            return
+
+        # File exists: read headers from row 1 and use that order
+        wb = openpyxl.load_workbook(filepath)
+        ws = wb.active
+        next_row = ws.max_row + 1
+
+        # Read headers from existing file
+        headers = []
+        for col in range(1, ws.max_column + 1):
+            header = ws.cell(row=1, column=col).value
+            if header is not None:
+                headers.append(header)
+
+        # Write row using header order
+        for col_idx, key in enumerate(headers, 1):
+            value = data.get(key, '')
+            if isinstance(value, (list, dict)):
+                value = json.dumps(value, ensure_ascii=False)
+            ws.cell(row=next_row, column=col_idx, value=value)
+
+        wb.save(filepath)
+
+    def _save_to_jsonl(self, platform_dir: str, platform: str, keyword: str, data: Dict) -> None:
+        """Append result to JSONL file."""
+        filename = f"{platform}_{keyword}.jsonl"
+        filepath = os.path.join(platform_dir, filename)
+
+        with open(filepath, 'a', encoding='utf-8') as f:
+            f.write(json.dumps(data, ensure_ascii=False) + '\n')
+
+    def _save_to_sqlite(self, platform: str, data: Dict) -> None:
+        """Save result to SQLite database. Creates table if doesn't exist."""
+        db_path = os.path.join(self.output_dir, 'crawler.db')
+        # Sanitize table name to prevent SQL injection
+        table_name = re.sub(r'[^a-zA-Z0-9_]', '_', platform)
+
+        conn = sqlite3.connect(db_path)
+        cursor = conn.cursor()
+
+        # Create table if not exists - use simple schema with id and data
+        cursor.execute(f"""
+            CREATE TABLE IF NOT EXISTS {table_name} (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT UNIQUE,
+                data TEXT,
+                crawled_at TEXT
+            )
+        """)
+
+        # Get URL from data if present
+        url = data.get('url', None)
+
+        # Check for duplicate if URL exists
+        if url and self.enable_deduplication:
+            cursor.execute(f"SELECT id FROM {table_name} WHERE url = ?", (url,))
+            if cursor.fetchone():
+                conn.close()
+                return  # Already exists, skip
+
+        # Insert
+        cursor.execute(f"""
+            INSERT INTO {table_name} (url, data, crawled_at)
+            VALUES (?, ?, ?)
+        """, (
+            url,
+            json.dumps(data, ensure_ascii=False),
+            data['_crawled_at']
+        ))
+
+        conn.commit()
+        conn.close()
 
     # Platform crawlers - will add each in separate tasks
     async def crawl_wechat(self, urls_or_keywords: List[str]) -> List[Dict]:
