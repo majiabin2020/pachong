@@ -503,8 +503,126 @@ class PachongCrawler:
         return results
 
     async def crawl_xiaohongshu(self, urls_or_keywords: List[str]) -> List[Dict]:
-        """Crawl Xiaohongshu notes."""
-        raise NotImplementedError("Xiaohongshu crawling not implemented")
+        """Crawl Xiaohongshu (Little Red Book) notes.
+
+        Requires cookie for full access.
+        """
+        results = []
+
+        for keyword_or_url in urls_or_keywords:
+            if keyword_or_url.startswith('http'):
+                # Direct note URL - crawl as single note
+                note_urls = [keyword_or_url]
+            else:
+                # Search by keyword - first crawl search page to get note list
+                search_cookie = self._get_next_cookie()
+                url = f"https://www.xiaohongshu.com/search_result?keyword={keyword_or_url}"
+
+                html = await self._fetch_page(url, cookie=search_cookie)
+                if not html:
+                    continue
+
+                try:
+                    soup = BeautifulSoup(html, 'lxml')
+                    # Extract all note URLs from search page
+                    note_links = soup.select('a[href*="/note/"]')
+                    note_urls = []
+
+                    for link in note_links:
+                        href = link.get('href')
+                        if href and not href.startswith('http'):
+                            note_url = 'https://www.xiaohongshu.com' + href
+                        elif href:
+                            note_url = href
+                        else:
+                            continue
+
+                        if note_url not in note_urls:
+                            note_urls.append(note_url)
+
+                    print(f"[Xiaohongshu] Found {len(note_urls)} notes for keyword: {keyword_or_url}")
+                except Exception as e:
+                    print(f"[Xiaohongshu] Error parsing search page: {e}")
+                    continue
+
+            # Second-level crawling: fetch each individual note page
+            previous_length = len(results)
+
+            for note_url in note_urls:
+                try:
+                    # Get fresh cookie for each note
+                    note_cookie = self._get_next_cookie()
+
+                    # Fetch individual note page
+                    html = await self._fetch_page(note_url, cookie=note_cookie)
+                    if not html:
+                        continue
+
+                    soup = BeautifulSoup(html, 'lxml')
+
+                    # Extract note_id
+                    note_id = note_url.split('/note/')[-1].split('?')[0] if '/note/' in note_url else None
+
+                    # Title - multiple selector fallbacks
+                    title_elem = soup.select_one('.title, .note-title, h1, .content-title, .note-content-title')
+                    title = title_elem.get_text(strip=True) if title_elem else ''
+
+                    # Author - multiple selector fallbacks
+                    author_elem = soup.select_one('.nickname, .user-name, .author-name, .username, .user-nickname')
+                    author = author_elem.get_text(strip=True) if author_elem else ''
+
+                    # Likes - multiple selector fallbacks
+                    likes_elem = soup.select_one('.like-count, .liked, .like, .interact-like span, .like-wrapper span')
+                    likes = likes_elem.get_text(strip=True) if likes_elem else ''
+
+                    # Collects - multiple selector fallbacks
+                    collects_elem = soup.select_one('.collect-count, .collected, .collect, .interact-collect span, .collect-wrapper span')
+                    collects = collects_elem.get_text(strip=True) if collects_elem else ''
+
+                    # Comments - multiple selector fallbacks
+                    comments_elem = soup.select_one('.comment-count, .comment, .interact-comment span, .comment-wrapper span')
+                    comments = comments_elem.get_text(strip=True) if comments_elem else ''
+
+                    # Publish time - multiple selector fallbacks
+                    publish_time_elem = soup.select_one('.publish-time, .time, .note-time, .date, .create-time')
+                    publish_time = publish_time_elem.get_text(strip=True) if publish_time_elem else ''
+
+                    # Content - multiple selector fallbacks
+                    content_elem = soup.select_one('.content, .note-content, .desc, .description, .note-desc, .detail-desc')
+                    content = content_elem.get_text(strip=True) if content_elem else ''
+
+                    # Tags - extract all hashtags
+                    tags = []
+                    tag_elems = soup.select('.tag, .hash-tag, a[href*="/search_result?keyword="], .topic')
+                    for tag_elem in tag_elems:
+                        tag_text = tag_elem.get_text(strip=True)
+                        if tag_text and tag_text not in tags:
+                            tags.append(tag_text)
+
+                    result = {
+                        'note_id': note_id,
+                        'title': title,
+                        'url': note_url,
+                        'author': author,
+                        'likes': likes,
+                        'collects': collects,
+                        'comments': comments,
+                        'publish_time': publish_time,
+                        'content': content,
+                        'tags': tags,
+                        'keyword': keyword_or_url,
+                        'platform': 'xiaohongshu',
+                    }
+
+                    self._save_result('xiaohongshu', keyword_or_url, result)
+                    results.append(result)
+                except Exception as e:
+                    print(f"[Xiaohongshu] Error crawling note {note_url}: {e}")
+                    continue
+
+            print(f"[Xiaohongshu] Crawled {len(results) - previous_length} results for: {keyword_or_url}")
+
+        return results
 
     async def crawl_douyin(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Douyin videos."""
