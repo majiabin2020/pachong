@@ -39,10 +39,10 @@
 | Bilibili | ✅ Done | 搜索API可用 |
 | WeChat Public Account | ✅ Done | 需要用户提供Cookie |
 | Xiaohongshu | ✅ Done | 需要Cookie |
-| Douyin | 🕑 Todo | 开发中 |
-| Kuaishou | 🕑 Todo | 开发中 |
-| Taobao | 🕑 Todo | 开发中 |
-| JD | 🕑 Todo | 开发中 |
+| Douyin | ✅ Done | 需要Cookie |
+| Kuaishou | ✅ Done | 需要Cookie |
+| Taobao | ✅ Done | 需要Cookie |
+| JD | ✅ Done | 需要Cookie |
 
 ## Installation / 安装
 
@@ -162,6 +162,10 @@ Automatically rotates and skips invalid cookies.
 Cookies are required for platforms that require user authentication to access content:
 - **WeChat Public Account / 微信公众号** - Required for accessing article content
 - **Xiaohongshu / 小红书** - Required for searching and viewing posts
+- **Douyin / 抖音** - Required for searching and viewing videos
+- **Kuaishou / 快手** - Required for searching and viewing videos
+- **Taobao / 淘宝** - Required for searching and viewing product details
+- **JD / 京东** - Required for searching and viewing product details
 - Other platforms may require cookies as anti-crawler measures increase
 
 ### Step-by-step how to copy cookie from browser / 如何从浏览器复制 Cookie
