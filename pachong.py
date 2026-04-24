@@ -790,8 +790,176 @@ class PachongCrawler:
         return results
 
     async def crawl_kuaishou(self, urls_or_keywords: List[str]) -> List[Dict]:
-        """Crawl Kuaishou videos."""
-        raise NotImplementedError("Kuaishou crawling not implemented")
+        """Crawl Kuaishou videos.
+
+        Requires cookie for full access. Kuaishou uses heavy client-side rendering.
+        """
+        results = []
+
+        for keyword_or_url in urls_or_keywords:
+            if keyword_or_url.startswith('http'):
+                # Direct video URL - crawl as single video
+                video_urls = [keyword_or_url]
+            else:
+                # Search by keyword - first crawl search page to get video list
+                search_cookie = self._get_next_cookie()
+                encoded_keyword = quote(keyword_or_url)
+                url = f"https://www.kuaishou.com/search/video?searchKey={encoded_keyword}"
+
+                html = await self._fetch_page(url, cookie=search_cookie)
+                if not html:
+                    continue
+
+                try:
+                    soup = BeautifulSoup(html, 'lxml')
+                    # Extract all video URLs from search page
+                    # Kuaishou uses various patterns - try multiple selectors
+                    video_links = soup.select('a[href*="/short-video/"], a[href*="/photo/"], a[href*="/video/"]')
+                    video_urls = []
+
+                    for link in video_links:
+                        href = link.get('href')
+                        if href and not href.startswith('http'):
+                            video_url = 'https://www.kuaishou.com' + href
+                        elif href:
+                            video_url = href
+                        else:
+                            continue
+
+                        if video_url not in video_urls and ('/short-video/' in video_url or '/photo/' in video_url or '/video/' in video_url):
+                            video_urls.append(video_url)
+
+                    print(f"[Kuaishou] Found {len(video_urls)} videos for keyword: {keyword_or_url}")
+                except Exception as e:
+                    print(f"[Kuaishou] Error parsing search page: {e}")
+                    continue
+
+            # Second-level crawling: fetch each individual video page
+            previous_length = len(results)
+
+            for video_url in video_urls:
+                try:
+                    # Get fresh cookie for each video
+                    video_cookie = self._get_next_cookie()
+
+                    # Fetch individual video page
+                    html = await self._fetch_page(video_url, cookie=video_cookie)
+                    if not html:
+                        continue
+
+                    soup = BeautifulSoup(html, 'lxml')
+
+                    # Extract video_id - handle multiple URL patterns
+                    video_id = None
+                    if '/short-video/' in video_url:
+                        video_id = video_url.split('/short-video/')[-1].split('?')[0]
+                    elif '/photo/' in video_url:
+                        video_id = video_url.split('/photo/')[-1].split('?')[0]
+                    elif '/video/' in video_url:
+                        video_id = video_url.split('/video/')[-1].split('?')[0]
+
+                    # Title - multiple selector fallbacks (Kuaishou changes classes frequently)
+                    title_elem = (
+                        soup.select_one('.video-title, .detail-title, .content-title, h1, .title, '
+                                        '.video-info-title, .work-title, .caption-title, '
+                                        '.video-desc-title, .player-title')
+                    )
+                    title = title_elem.get_text(strip=True) if title_elem else ''
+
+                    # Author - multiple selector fallbacks
+                    author_elem = (
+                        soup.select_one('.author-name, .nickname, .user-name, .username, '
+                                        '.video-author-name, .work-author-name, .user-nickname, '
+                                        '.author-info-name, .profile-name')
+                    )
+                    author = author_elem.get_text(strip=True) if author_elem else ''
+
+                    # Like count - multiple selector fallbacks
+                    like_elem = (
+                        soup.select_one('.like-count, .digg-count, .count, .video-like span, '
+                                        '.like-wrapper span, .praise-text, .like-num, '
+                                        '.interact-item:first-child span, .action-left span:first-child, '
+                                        '.like-count-text, .btn-like .count, .like-number')
+                    )
+                    like_count = like_elem.get_text(strip=True) if like_elem else ''
+
+                    # Comment count - multiple selector fallbacks
+                    comment_elem = (
+                        soup.select_one('.comment-count, .video-comment span, .comment-wrapper span, '
+                                        '.comment-text, .comment-num, .interact-item:nth-child(2) span, '
+                                        '.action-left span:nth-child(2), .comment-count-text, '
+                                        '.btn-comment .count, .comment-number')
+                    )
+                    comment_count = comment_elem.get_text(strip=True) if comment_elem else ''
+
+                    # Play count - multiple selector fallbacks
+                    play_elem = (
+                        soup.select_one('.play-count, .view-count, .watch-count, .video-play span, '
+                                        '.play-text, .play-num, .play-info span, .video-view-count, '
+                                        '.view-number, .browse-count, .play-count-text')
+                    )
+                    play_count = play_elem.get_text(strip=True) if play_elem else ''
+
+                    # Collect count - multiple selector fallbacks
+                    collect_elem = (
+                        soup.select_one('.collect-count, .collect-count-num, .collect span, '
+                                        '.collect-text, .interaction-collect-count, '
+                                        '[data-e2y="collect"] span, .stat-collect')
+                    )
+                    collect_count = collect_elem.get_text(strip=True) if collect_elem else ''
+
+                    # Description - multiple selector fallbacks
+                    desc_elem = (
+                        soup.select_one('.video-desc, .desc, .description, .content, '
+                                        '.video-info-desc, .work-desc, .detail-desc, '
+                                        '.video-caption, .caption-text')
+                    )
+                    description = desc_elem.get_text(strip=True) if desc_elem else ''
+
+                    # Publish time - multiple selector fallbacks
+                    publish_elem = (
+                        soup.select_one('.publish-time, .video-time, .create-time, .time, '
+                                        '.date, .video-publish-time, .work-time, '
+                                        '.publish-date, .upload-time')
+                    )
+                    publish_time = publish_elem.get_text(strip=True) if publish_elem else ''
+
+                    # Tags - extract all hashtags and topic links
+                    tags = []
+                    tag_elems = soup.select(
+                        '.tag, .hash-tag, a[href*="/search/"], a[href*="/tag/"], a[href*="/topic/"], '
+                        '.topic, .hashtag, .video-tag, .at-text, .tag-item'
+                    )
+                    for tag_elem in tag_elems:
+                        tag_text = tag_elem.get_text(strip=True)
+                        if tag_text and tag_text not in tags:
+                            tags.append(tag_text)
+
+                    result = {
+                        'video_id': video_id,
+                        'title': title,
+                        'url': video_url,
+                        'author': author,
+                        'like_count': like_count,
+                        'comment_count': comment_count,
+                        'play_count': play_count,
+                        'collect_count': collect_count,
+                        'description': description,
+                        'publish_time': publish_time,
+                        'tags': tags,
+                        'keyword': keyword_or_url,
+                        'platform': 'kuaishou',
+                    }
+
+                    self._save_result('kuaishou', keyword_or_url, result)
+                    results.append(result)
+                except Exception as e:
+                    print(f"[Kuaishou] Error crawling video {video_url}: {e}")
+                    continue
+
+            print(f"[Kuaishou] Crawled {len(results) - previous_length} results for: {keyword_or_url}")
+
+        return results
 
     async def crawl_taobao(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Taobao products."""
