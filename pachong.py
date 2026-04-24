@@ -1159,8 +1159,215 @@ class PachongCrawler:
         return results
 
     async def crawl_jd(self, urls_or_keywords: List[str]) -> List[Dict]:
-        """Crawl JD products."""
-        raise NotImplementedError("JD crawling not implemented")
+        """Crawl JD products.
+
+        JD uses dynamic rendering and frequently changes CSS class names.
+        Requires cookies for full access to product details and search results.
+        """
+        results = []
+
+        for keyword_or_url in urls_or_keywords:
+            if keyword_or_url.startswith('http'):
+                # Direct product URL - crawl as single item
+                product_urls = [keyword_or_url]
+            else:
+                # Search by keyword - first crawl search page to get product list
+                search_cookie = self._get_next_cookie()
+                encoded_keyword = quote(keyword_or_url)
+                url = f"https://search.jd.com/Search?keyword={encoded_keyword}"
+
+                html = await self._fetch_page(url, cookie=search_cookie)
+                if not html:
+                    continue
+
+                try:
+                    soup = BeautifulSoup(html, 'lxml')
+                    # Extract all product URLs from search page
+                    # JD uses various patterns - try multiple selectors
+                    product_links = soup.select('.gl-item a[href*="item.jd.com"], .p-img a[href*="item.jd.com"]')
+                    product_urls = []
+
+                    for link in product_links:
+                        href = link.get('href')
+                        if not href:
+                            continue
+                        if href.startswith('//'):
+                            product_url = 'https:' + href
+                        elif href.startswith('http'):
+                            product_url = href
+                        elif 'item.jd.com' in href:
+                            product_url = 'https:' + href if href.startswith('/') else 'https://' + href
+                        else:
+                            product_url = 'https://item.jd.com' + href
+
+                        if product_url not in product_urls and 'item.jd.com' in product_url:
+                            product_urls.append(product_url)
+
+                    print(f"[JD] Found {len(product_urls)} products for keyword: {keyword_or_url}")
+                except Exception as e:
+                    print(f"[JD] Error parsing search page: {e}")
+                    continue
+
+            # Second-level crawling: fetch each individual product page
+            previous_length = len(results)
+
+            for product_url in product_urls:
+                try:
+                    # Get fresh cookie for each product
+                    product_cookie = self._get_next_cookie()
+
+                    # Fetch individual product page
+                    html = await self._fetch_page(product_url, cookie=product_cookie)
+                    if not html:
+                        continue
+
+                    soup = BeautifulSoup(html, 'lxml')
+
+                    # Extract item_id from URL (JD pattern)
+                    item_id = None
+                    id_match = re.search(r'item\.jd\.com/(\d+)', product_url)
+                    if id_match:
+                        item_id = id_match.group(1)
+
+                    # Title - multiple selector fallbacks (JD changes classes frequently)
+                    title_elem = (
+                        soup.select_one('.sku-name, .itemInfo-name h1, .p-name, .product-title, '
+                                        '.goods-title, .name, h1, .title, .item-title, '
+                                        '.detail-title, .main-title, .product-name')
+                    )
+                    title = title_elem.get_text(strip=True) if title_elem else ''
+
+                    # Price - multiple selector fallbacks
+                    price_elem = (
+                        soup.select_one('.p-price .price, .price, .J_price, .p-price, '
+                                        '.item-price, .goods-price, .product-price, '
+                                        '.real-price, .sale-price, .price-now, .jd-price')
+                    )
+                    price = price_elem.get_text(strip=True) if price_elem else ''
+
+                    # Original price - multiple selector fallbacks
+                    original_price_elem = (
+                        soup.select_one('.p-origin-price, .origin-price, .original-price, '
+                                        '.old-price, .line-through, .price-original, '
+                                        '.market-price, .msrp, .reference-price')
+                    )
+                    original_price = original_price_elem.get_text(strip=True) if original_price_elem else ''
+
+                    # Comments count - multiple selector fallbacks
+                    comments_elem = (
+                        soup.select_one('.comment-count, .comment-count a, .score-p, '
+                                        '.review-count, .item-comment-count, '
+                                        '.rate-count, .comment-num, .J_commentCount')
+                    )
+                    comments_count = comments_elem.get_text(strip=True) if comments_elem else ''
+
+                    # Good rate - multiple selector fallbacks
+                    good_rate_elem = (
+                        soup.select_one('.good-rate, .percent-con, .rate, '
+                                        '.positive-percent, .good-percent, '
+                                        '.satisfaction, .rating-value, .goodrate')
+                    )
+                    good_rate = good_rate_elem.get_text(strip=True) if good_rate_elem else ''
+
+                    # Sales count - multiple selector fallbacks
+                    sales_elem = (
+                        soup.select_one('.sell-count, .sales-count, .sold-count, '
+                                        '.month-sales, .sale-num, .sold-num, '
+                                        '.J_sellCount, .buy-num, .transaction-count')
+                    )
+                    sales_count = sales_elem.get_text(strip=True) if sales_elem else ''
+
+                    # Shop name - multiple selector fallbacks
+                    shop_name_elem = (
+                        soup.select_one('.shop-name, .store-name, .seller-name, '
+                                        '.ShopHeader--title, .nick, .shop-info-name, '
+                                        '.jd-shop-name, .merchant-name, .store-info-name')
+                    )
+                    shop_name = shop_name_elem.get_text(strip=True) if shop_name_elem else ''
+
+                    # Shop ID - extract from shop links or data attributes
+                    shop_id = None
+                    shop_id_elem = (
+                        soup.select_one('a[href*="mall.jd.com"], a[href*="shop.jd.com"], '
+                                        'div[data-shopid], div[data-venderid]')
+                    )
+                    if shop_id_elem:
+                        shop_href = shop_id_elem.get('href') or ''
+                        shop_data_id = shop_id_elem.get('data-shopid') or shop_id_elem.get('data-venderid') or ''
+                        if shop_data_id:
+                            shop_id = shop_data_id
+                        else:
+                            shop_id_match = re.search(r'(?:shop|mall)\.jd\.com/(?:index|home)\.html\?shopId=(\d+)', shop_href)
+                            if shop_id_match:
+                                shop_id = shop_id_match.group(1)
+
+                    # Location - multiple selector fallbacks
+                    location_elem = (
+                        soup.select_one('.location, .item-location, .delivery-place, '
+                                        '.ship-from, .region, .province-city, '
+                                        '.area, .stock-address, .J_location')
+                    )
+                    location = location_elem.get_text(strip=True) if location_elem else ''
+
+                    # Brand - multiple selector fallbacks
+                    brand_elem = (
+                        soup.select_one('.brand, .p-brand, .item-brand, '
+                                        '.product-brand, .goods-brand, '
+                                        '#brand, .brand-name, .J_brand')
+                    )
+                    brand = brand_elem.get_text(strip=True) if brand_elem else ''
+
+                    # Description preview - multiple selector fallbacks
+                    desc_elem = (
+                        soup.select_one('.item-desc, .description, .goods-desc, '
+                                        '.product-desc, .detail-desc, '
+                                        '.sub-title, .p-parameter, .parameter2')
+                    )
+                    description_preview = desc_elem.get_text(strip=True)[:500] if desc_elem else ''
+
+                    # Image URLs - multiple selector fallbacks
+                    image_urls = []
+                    img_elems = soup.select(
+                        '.spec-items img, .preview-img img, #spec-img, '
+                        '.item-gallery img, .goods-image img, .product-image img, '
+                        '.thumb img, .pic img, img[src*="jd.com/img"], img[src*="360buyimg.com"]'
+                    )
+                    for img_elem in img_elems:
+                        img_src = img_elem.get('src') or img_elem.get('data-src') or ''
+                        if img_src:
+                            if img_src.startswith('//'):
+                                img_src = 'https:' + img_src
+                            if img_src not in image_urls:
+                                image_urls.append(img_src)
+
+                    result = {
+                        'item_id': item_id,
+                        'title': title,
+                        'price': price,
+                        'original_price': original_price,
+                        'comments_count': comments_count,
+                        'good_rate': good_rate,
+                        'sales_count': sales_count,
+                        'shop_name': shop_name,
+                        'shop_id': shop_id,
+                        'location': location,
+                        'brand': brand,
+                        'description_preview': description_preview,
+                        'image_urls': image_urls,
+                        'url': product_url,
+                        'keyword': keyword_or_url,
+                        'platform': 'jd',
+                    }
+
+                    self._save_result('jd', keyword_or_url, result)
+                    results.append(result)
+                except Exception as e:
+                    print(f"[JD] Error crawling product {product_url}: {e}")
+                    continue
+
+            print(f"[JD] Crawled {len(results) - previous_length} results for: {keyword_or_url}")
+
+        return results
 
     async def crawl_bilibili(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl Bilibili by keywords or URLs.
