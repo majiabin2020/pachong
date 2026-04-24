@@ -942,8 +942,8 @@ class PachongCrawler:
                         'author': author,
                         'like_count': like_count,
                         'comment_count': comment_count,
-                        'play_count': play_count,
                         'collect_count': collect_count,
+                        'play_count': play_count,
                         'description': description,
                         'publish_time': publish_time,
                         'tags': tags,
@@ -962,8 +962,201 @@ class PachongCrawler:
         return results
 
     async def crawl_taobao(self, urls_or_keywords: List[str]) -> List[Dict]:
-        """Crawl Taobao products."""
-        raise NotImplementedError("Taobao crawling not implemented")
+        """Crawl Taobao products.
+
+        Taobao has very strict anti-scraping measures. Requires cookies and
+        uses heavily obfuscated dynamic CSS classes that change frequently.
+        """
+        results = []
+
+        for keyword_or_url in urls_or_keywords:
+            if keyword_or_url.startswith('http'):
+                # Direct product URL - crawl as single item
+                product_urls = [keyword_or_url]
+            else:
+                # Search by keyword - first crawl search page to get product list
+                search_cookie = self._get_next_cookie()
+                encoded_keyword = quote(keyword_or_url)
+                url = f"https://s.taobao.com/search?q={encoded_keyword}"
+
+                html = await self._fetch_page(url, cookie=search_cookie)
+                if not html:
+                    continue
+
+                try:
+                    soup = BeautifulSoup(html, 'lxml')
+                    # Extract all product URLs from search page
+                    # Taobao uses various patterns - try multiple selectors
+                    product_links = soup.select('a[href*="item.taobao.com"], a[href*="/item.htm"], a[href*="detail.tmall.com"]')
+                    product_urls = []
+
+                    for link in product_links:
+                        href = link.get('href')
+                        if href and not href.startswith('http'):
+                            product_url = 'https:' + href if href.startswith('//') else 'https://item.taobao.com' + href
+                        elif href:
+                            product_url = href
+                        else:
+                            continue
+
+                        if product_url not in product_urls:
+                            product_urls.append(product_url)
+
+                    print(f"[Taobao] Found {len(product_urls)} products for keyword: {keyword_or_url}")
+                except Exception as e:
+                    print(f"[Taobao] Error parsing search page: {e}")
+                    continue
+
+            # Second-level crawling: fetch each individual product page
+            previous_length = len(results)
+
+            for product_url in product_urls:
+                try:
+                    # Get fresh cookie for each product (Taobao invalidates quickly)
+                    product_cookie = self._get_next_cookie()
+
+                    # Fetch individual product page
+                    html = await self._fetch_page(product_url, cookie=product_cookie)
+                    if not html:
+                        continue
+
+                    soup = BeautifulSoup(html, 'lxml')
+
+                    # Extract item_id from URL (Taobao/Tmall pattern)
+                    item_id = None
+                    id_match = re.search(r'[?&]id=(\d+)', product_url)
+                    if id_match:
+                        item_id = id_match.group(1)
+
+                    # Title - multiple selector fallbacks (Taobao changes classes frequently)
+                    title_elem = (
+                        soup.select_one('.tb-main-title, .ItemHeader--mainTitle, .item-title, h1, '
+                                        '.title, .goods-title, .product-title, .tm-title, '
+                                        '.detail-title, .main-title, .item-name')
+                    )
+                    title = title_elem.get_text(strip=True) if title_elem else ''
+
+                    # Price - multiple selector fallbacks
+                    price_elem = (
+                        soup.select_one('.tb-rmb-num, .tm-price, .price, .Price--priceText, '
+                                        '.item-price, .goods-price, .product-price, '
+                                        '.real-price, .sale-price, .price-now')
+                    )
+                    price = price_elem.get_text(strip=True) if price_elem else ''
+
+                    # Original price - multiple selector fallbacks
+                    original_price_elem = (
+                        soup.select_one('.tb-promo-price, .origin-price, .original-price, '
+                                        '.old-price, .line-through, .price-original, '
+                                        '.tm-original-price, .reserve-price')
+                    )
+                    original_price = original_price_elem.get_text(strip=True) if original_price_elem else ''
+
+                    # Sales count - multiple selector fallbacks
+                    sales_elem = (
+                        soup.select_one('.tb-sell-count, .sell-count, .sales-count, '
+                                        '.sold-count, .month-sales, .ItemHeader--salesCount, '
+                                        '.sale-num, .deal-cnt, .sold-num')
+                    )
+                    sales_count = sales_elem.get_text(strip=True) if sales_elem else ''
+
+                    # Comment count - multiple selector fallbacks
+                    comment_elem = (
+                        soup.select_one('.tb-rate-count, .rate-count, .comment-count, '
+                                        '.review-count, .ItemHeader--commentCount, '
+                                        '.rate-num, .tm-rate-count')
+                    )
+                    comment_count = comment_elem.get_text(strip=True) if comment_elem else ''
+
+                    # Collect count - multiple selector fallbacks
+                    collect_elem = (
+                        soup.select_one('.tb-fav-count, .collect-count, .fav-count, '
+                                        '.favorite-count, .mark-count, .J_CollectCount')
+                    )
+                    collect_count = collect_elem.get_text(strip=True) if collect_elem else ''
+
+                    # Author/Seller name - multiple selector fallbacks
+                    author_elem = (
+                        soup.select_one('.tb-shop-name, .shop-name, .seller-name, '
+                                        '.store-name, .ShopHeader--title, .nick, '
+                                        '.user-name, .shop-info-name, .tm-shop-name')
+                    )
+                    author_name = author_elem.get_text(strip=True) if author_elem else ''
+
+                    # Extract shop name separately
+                    shop_elem = soup.select_one('.tb-shop-name, .shop-name, .store-name, .ShopHeader--title, .shop-info-name, .tm-shop-name')
+                    shop_name = shop_elem.get_text(strip=True) if shop_elem else ''
+
+                    # Location - multiple selector fallbacks
+                    location_elem = (
+                        soup.select_one('.tb-location, .location, .item-location, '
+                                        '.delivery-place, .ship-from, .region, '
+                                        '.province-city, .area')
+                    )
+                    location = location_elem.get_text(strip=True) if location_elem else ''
+
+                    # Description preview - multiple selector fallbacks
+                    desc_elem = (
+                        soup.select_one('.tb-item-desc, .item-desc, .description, '
+                                        '.goods-desc, .product-desc, .detail-desc, '
+                                        '.sub-title, .ItemHeader--subTitle')
+                    )
+                    description_preview = desc_elem.get_text(strip=True)[:500] if desc_elem else ''
+
+                    # Image URLs - multiple selector fallbacks
+                    image_urls = []
+                    img_elems = soup.select(
+                        '.tb-gallery img, #J_ImgBooth, .item-gallery img, '
+                        '.goods-image img, .product-image img, .ItemGallery--img, '
+                        '.thumb img, .pic img, img[src*="alicdn.com"]'
+                    )
+                    for img_elem in img_elems:
+                        img_src = img_elem.get('src') or img_elem.get('data-src') or ''
+                        if img_src:
+                            if img_src.startswith('//'):
+                                img_src = 'https:' + img_src
+                            if img_src not in image_urls:
+                                image_urls.append(img_src)
+
+                    # Tags - extract category and attribute tags
+                    tags = []
+                    tag_elems = soup.select(
+                        '.tb-categ, .category, .item-categ, .attr, '
+                        '.tags span, .item-tags, .property, .sku-name'
+                    )
+                    for tag_elem in tag_elems:
+                        tag_text = tag_elem.get_text(strip=True)
+                        if tag_text and tag_text not in tags:
+                            tags.append(tag_text)
+
+                    result = {
+                        'item_id': item_id,
+                        'title': title,
+                        'price': price,
+                        'original_price': original_price,
+                        'sales_count': sales_count,
+                        'comment_count': comment_count,
+                        'collect_count': collect_count,
+                        'author_name': author_name,
+                        'shop_name': shop_name,
+                        'location': location,
+                        'description_preview': description_preview,
+                        'image_urls': image_urls,
+                        'tags': tags,
+                        'url': product_url,
+                        'keyword': keyword_or_url,
+                        'platform': 'taobao',
+                    }
+
+                    self._save_result('taobao', keyword_or_url, result)
+                    results.append(result)
+                except Exception as e:
+                    print(f"[Taobao] Error crawling product {product_url}: {e}")
+                    continue
+
+            print(f"[Taobao] Crawled {len(results) - previous_length} results for: {keyword_or_url}")
+
+        return results
 
     async def crawl_jd(self, urls_or_keywords: List[str]) -> List[Dict]:
         """Crawl JD products."""
