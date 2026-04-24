@@ -15,6 +15,10 @@
   "capabilities": [
     "wechat",
     "xiaohongshu",
+    "douyin",
+    "kuaishou",
+    "taobao",
+    "jd",
     "bilibili",
     "crawling",
     "scraping"
