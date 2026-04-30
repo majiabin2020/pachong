@@ -110,6 +110,14 @@ asyncio.run(crawler.close())
 - **`enable_deduplication`**: Whether to skip already crawled URLs (default: `True`). Prevents duplicate crawling of the same URL within a session.
 - **`use_stealth`**: Whether to use full StealthyFetcher (default: `True`). Enables maximum anti-detection capabilities.
 - **`chrome_path`**: Optional path to system Chrome executable. If not provided, Playwright's bundled Chromium will be used.
+- **`max_results_per_keyword`**: Maximum number of results to collect per keyword (default: `200`).
+- **`max_retries`**: Maximum number of retry attempts per request (default: `3`).
+- **`ua_rotation`**: Whether to rotate User-Agent strings (default: `True`).
+- **`max_scroll_passes`**: Number of scroll passes for infinite-scroll platforms (default: `30`).
+- **`scroll_delay`**: Seconds to wait after each scroll (default: `3.0`).
+- **`scroll_target_count`**: Target number of items to collect via scrolling (default: `1000`).
+- **`max_concurrent`**: Maximum number of concurrent detail page requests (default: `5`).
+- **`debug`**: Save rendered HTML for debugging when set to `True` (default: `False`).
 
 ### Proxies / 代理
 
@@ -159,18 +167,37 @@ Automatically rotates and skips invalid cookies.
 
 ### Which platforms require cookies? / 哪些平台需要 Cookie？
 
-Cookies are required for platforms that require user authentication to access content:
-- **WeChat Public Account / 微信公众号** - Required for accessing article content
-- **Xiaohongshu / 小红书** - Required for searching and viewing posts
-- **Douyin / 抖音** - Required for searching and viewing videos
-- **Kuaishou / 快手** - Required for searching and viewing videos
-- **Taobao / 淘宝** - Required for searching and viewing product details
-- **JD / 京东** - Required for searching and viewing product details
-- Other platforms may require cookies as anti-crawler measures increase
+| Platform | Needs Cookie | Login URL |
+|----------|-------------|-----------|
+| Bilibili | No | - |
+| WeChat Public Account / 微信公众号 | **Yes** | https://mp.weixin.qq.com/ |
+| Xiaohongshu / 小红书 | **Yes** | https://www.xiaohongshu.com/ |
+| Douyin / 抖音 | **Yes** | https://www.douyin.com/ |
+| Kuaishou / 快手 | **Yes** | https://www.kuaishou.com/ |
+| Taobao / 淘宝 | **Yes** | https://login.taobao.com/ |
+| JD / 京东 | **Yes** | https://www.jd.com/ |
+
+### Built-in Cookie Guide / 内置 Cookie 引导
+
+The crawler provides built-in helpers to guide you through cookie acquisition:
+
+```python
+from pachong import PachongCrawler
+
+# Show detailed steps for a specific platform
+PachongCrawler.get_cookie_guide('xiaohongshu')
+
+# Validate your cookie before using it
+cookie = "your-cookie-string-here"
+result = PachongCrawler.validate_cookie('taobao', cookie)
+print(result['valid'])   # True / False
+print(result['tips'])    # Human-readable feedback
+```
 
 ### Step-by-step how to copy cookie from browser / 如何从浏览器复制 Cookie
 
-1. Open your browser and navigate to the target website (e.g., https://mp.weixin.qq.com/ for WeChat, https://xiaohongshu.com/ for Xiaohongshu)
+**通用步骤：**
+1. Open your browser and navigate to the target website
 2. Log in to your account on the website
 3. Press `F12` or `Ctrl+Shift+I` to open Developer Tools
 4. Go to the **Network** tab
@@ -179,8 +206,65 @@ Cookies are required for platforms that require user authentication to access co
 7. In the **Headers** section, scroll down to **Request Headers**
 8. Find the **Cookie** field and copy the entire value (it's a long string)
 
+### Platform-Specific Notes / 各平台详细说明
+
+#### WeChat Public Account / 微信公众号
+- **Login URL**: https://mp.weixin.qq.com/
+- **Key cookie fields**: `wxtokenkey`, `pass_ticket`, `appmsg_token`
+- **Special steps**: After login, open any public article (e.g. `https://mp.weixin.qq.com/s/xxxxx`) before copying the cookie
+- **Validity**: ~2-4 hours (refresh before each use)
+- **Tip**: WeChat cookies expire very quickly; always get a fresh one
+
+#### Xiaohongshu / 小红书
+- **Login URL**: https://www.xiaohongshu.com/
+- **Key cookie fields**: `web_session`, `webId`, `a1`, `xsecappid`
+- **Special steps**: After login, perform a search with any keyword, then copy cookie from the search request
+- **Validity**: ~1-3 days
+- **Tip**: Use a cookie pool with multiple accounts for best results
+
+#### Douyin / 抖音
+- **Login URL**: https://www.douyin.com/
+- **Key cookie fields**: `sessionid`, `msToken`, `ttwid`, `odin_tt`
+- **Special steps**: Phone number login is the most stable method
+- **Validity**: ~1-7 days
+- **Tip**: Douyin has very strict anti-scraping; always use proxies with cookies
+
+#### Kuaishou / 快手
+- **Login URL**: https://www.kuaishou.com/
+- **Key cookie fields**: `clientid`, `did`, `kuaishou.server.web_st`
+- **Special steps**: Standard login + search, then copy cookie from search request
+- **Validity**: ~3-7 days
+- **Tip**: Kuaishou cookies are relatively durable
+
+#### Taobao / 淘宝
+- **Login URL**: https://login.taobao.com/
+- **Key cookie fields**: `_tb_token_`, `cookie2`, `sg`, `cna`, `tk`
+- **Special steps**: QR code login is the most stable; after login, search for a product before copying cookie
+- **Validity**: ~1-3 days
+- **Tip**: Taobao cookies expire very fast and anti-scraping is extreme; cookie pool + proxies strongly recommended
+
+#### JD / 京东
+- **Login URL**: https://www.jd.com/
+- **Key cookie fields**: `thor`, `pwdt_id`, `shshshfp`, `shshshfpa`
+- **Special steps**: Standard login + search, then copy cookie from search request
+- **Validity**: ~3-7 days
+- **Tip**: JD cookies are more durable than Taobao
+
 ### How to verify cookie works / 如何验证 Cookie 是否有效
 
+**Method 1: Built-in validator**
+```python
+from pachong import PachongCrawler
+cookie = "your-cookie-string..."
+result = PachongCrawler.validate_cookie('taobao', cookie)
+if result['valid']:
+    print("Cookie looks good!")
+else:
+    print("Cookie missing fields:", result['missing'])
+    print(result['tips'])
+```
+
+**Method 2: Run a test crawl**
 1. Paste the cookie string into your configuration's `cookie_pool`
 2. Run a simple test crawl
 3. Check if you get proper results instead of login prompts or error pages

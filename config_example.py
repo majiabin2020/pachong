@@ -15,6 +15,7 @@ basic_config = {
     'respect_robots': True,
     'enable_deduplication': True,
     'use_stealth': True,  # Default True for maximum anti-scraping
+    # 'debug': True,  # Save rendered HTML for debugging (default False)
     # 'chrome_path': '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',  # Optional use system Chrome
 
     # Output
