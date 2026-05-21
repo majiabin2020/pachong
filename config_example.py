@@ -1,6 +1,4 @@
-"""
-Configuration Example for PachongCrawler
-========================================
+"""Configuration Example for PachongCrawler.
 
 Copy this file to config.py and modify according to your needs.
 """
@@ -16,7 +14,7 @@ basic_config = {
     'enable_deduplication': True,
     'use_stealth': True,  # Default True for maximum anti-scraping
     # 'debug': True,  # Save rendered HTML for debugging (default False)
-    # 'chrome_path': '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',  # Optional use system Chrome
+    # 'chrome_path': '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 
     # Output
     'output': {
@@ -32,27 +30,27 @@ basic_config = {
     #     'http://user:password@host2:port',
     # ],
 
+    # 2. Custom proxy getter
+    # 'custom_proxy_getter': lambda: "http://your-proxy-here",
+
     # Cookie pool - uncomment and add your cookies
     # 'cookie_pool': [
     #     'cookie_string_here_from_browser',
     # ],
 }
 
-# Example 2: Configuration with proxy provider
-proxy_config = {
-    **basic_config,
-    # Built-in proxy provider support will be added later
-    # For now use custom getter
-    'custom_proxy_getter': lambda: "http://your-proxy-here",
-}
+if __name__ == '__main__':
+    # Create crawler instance
+    crawler = PachongCrawler(basic_config)
 
-# Create crawler instance
-crawler = PachongCrawler(basic_config)
+    # Example: Crawl Bilibili (no cookie needed)
+    # results = crawler.run(crawler.crawl_bilibili, ['AI', 'machine learning'])
+    # print(f"Crawled {len(results)} results")
 
-# Example: Crawl Bilibili
-# results = crawler.run(crawler.crawl_bilibili, ["AI", "大语言模型"])
-# print(f"Crawled {len(results)} results")
+    # Example: Crawl Xiaohongshu by keywords (needs cookie)
+    # results = crawler.run(crawler.crawl_xiaohongshu, ['food recommendations'])
+    # print(f"Crawled {len(results)} results")
 
-# Example: Crawl Xiaohongshu by keywords
-# results = crawler.run(crawler.crawl_xiaohongshu, ["美食推荐"])
-# print(f"Crawled {len(results)} results")
+    # Cleanup
+    # import asyncio
+    # asyncio.run(crawler.close())

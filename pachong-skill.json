@@ -1,17 +1,23 @@
 {
   "name": "pachong",
-  "description": "Multi-platform web crawler for Chinese mainstream platforms (WeChat, Xiaohongshu, Douyin, Kuaishou, Taobao, JD, Bilibili) with anti-scraping protection using Scrapling StealthyFetcher.",
-  "version": "0.1.0",
-  "author": "",
-  "main": "pachong.py",
+  "description": "多平台中文网站爬虫 - 支持微信、小红书、抖音、快手、淘宝、京东、B站等10个主流平台，具备反爬保护、自动Cookie获取、数据清洗、分布式支持等功能。",
+  "version": "2.6.0",
+  "author": "Pachong Team",
+  "main": "pachong/__init__.py",
+  "python_requires": ">=3.10",
   "dependencies": [
-    "scrapling>=0.5.0",
-    "playwright>=1.40.0",
+    "scrapling>=0.4.0",
+    "patchright>=1.50.0",
     "openpyxl>=3.1.2",
     "requests>=2.31.0",
     "beautifulsoup4>=4.12.0",
-    "lxml>=5.1.0"
+    "lxml>=5.1.0",
+    "nest-asyncio>=1.5.0"
   ],
+  "optional_dependencies": {
+    "distributed": ["redis>=5.0.0"],
+    "all": ["redis>=5.0.0", "aiohttp>=3.9.0", "nest-asyncio>=1.5.0"]
+  },
   "capabilities": [
     "wechat",
     "xiaohongshu",
@@ -20,8 +26,50 @@
     "taobao",
     "jd",
     "bilibili",
+    "tieba",
+    "zhihu",
+    "weibo",
     "crawling",
-    "scraping"
+    "scraping",
+    "anti-detection",
+    "cookie-management",
+    "data-cleaning",
+    "distributed-crawling",
+    "monitoring"
   ],
-  "config_example": "config_example.py"
+  "platforms_supported": [
+    "wechat",
+    "xiaohongshu",
+    "douyin",
+    "kuaishou",
+    "taobao",
+    "jd",
+    "bilibili",
+    "tieba",
+    "zhihu",
+    "weibo"
+  ],
+  "output_formats": [
+    "excel",
+    "jsonl",
+    "sqlite",
+    "csv",
+    "json"
+  ],
+  "features": {
+    "anti_crawl": "StealthyFetcher + UA轮换 + 指纹伪装 + 代理池",
+    "cookie_management": "Cookie池轮询 + 自动获取 + 有效性验证",
+    "data_cleaning": "去重 + HTML清理 + 价格/日期标准化",
+    "distributed": "Redis任务队列 + Worker管理",
+    "monitoring": "实时统计 + 错误率监控 + 告警通知",
+    "checkpoint": "断点续爬 + 进度持久化"
+  },
+  "entry_points": {
+    "console_scripts": [
+      "pachong=pachong.__main__:main"
+    ]
+  },
+  "config_example": "config_example.py",
+  "documentation": "README.md",
+  "license": "MIT"
 }

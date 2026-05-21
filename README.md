@@ -21,16 +21,28 @@
 ## Features / 功能特性
 
 - **默认全 StealthyFetcher**：最高强度反爬兜底，应对平台反爬升级
-- **极简设计**：单文件核心，clone 下来就能用
-- **灵活配置**：支持代理列表/自定义获取/内置服务商对接，支持 Cookie 池轮询
+- **模块化架构**：10 个平台独立模块，易于维护和扩展
+- **智能反爬**：31+ UA 池轮换、完整浏览器指纹、域名级限速
+- **灵活配置**：支持代理列表/自定义获取，支持 Cookie 池轮询和域名级代理冷却
+- **高性能**：批量 Excel 写入、Session 连接池、并发详情页抓取
 - **友好输出**：默认 Excel 输出（小白友好），同时支持 JSONL 和 SQLite
 - **合规默认**：默认保守限速，尊重 robots.txt
+- **自动 Cookie 获取**：浏览器自动化引导登录，自动捕获 Cookie
+- **数据清洗**：自动去重、文本清洗、价格/日期标准化
+- **分布式支持**：基于 Redis 的任务队列，支持多节点并行爬取
+- **监控告警**：实时统计、错误率监控、多渠道告警通知
 
-- **Full StealthyFetcher by default**: Maximum strength anti-crawler protection, adapting to platform anti-crawler upgrades
-- **Minimalist design**: Single-file core, ready to use after clone
-- **Flexible configuration**: Supports proxy list/custom getter/built-in provider integration, supports cookie pool rotation
+- **Full StealthyFetcher by default**: Maximum strength anti-crawler protection
+- **Modular architecture**: 10 independent platform modules, easy to maintain and extend
+- **Smart anti-crawl**: 31+ UA pool rotation, full browser fingerprints, per-domain rate limiting
+- **Flexible configuration**: Proxy list/custom getter, cookie pool rotation, per-domain proxy cooldown
+- **High performance**: Batched Excel writes, Session connection pooling, concurrent detail fetching
 - **User-friendly output**: Default Excel output (beginner-friendly), also supports JSONL and SQLite
 - **Compliant defaults**: Conservative rate limiting by default, respects robots.txt
+- **Auto cookie acquisition**: Browser automation for login, automatic cookie capture
+- **Data cleaning**: Automatic deduplication, text cleaning, price/date normalization
+- **Distributed support**: Redis-based task queue, multi-node parallel crawling
+- **Monitoring & alerts**: Real-time stats, error rate monitoring, multi-channel notifications
 
 ## Supported Platforms / 支持平台
 
@@ -43,20 +55,59 @@
 | Kuaishou | ✅ Done | 需要Cookie |
 | Taobao | ✅ Done | 需要Cookie |
 | JD | ✅ Done | 需要Cookie |
+| Zhihu | ✅ Done | 建议Cookie |
+| Weibo | ✅ Done | 需要Cookie |
+| Baidu Tieba | ✅ Done | 不需要Cookie |
 
 ## Installation / 安装
 
 ```bash
-# Note: This is a placeholder URL, replace with your actual repository URL
 git clone https://github.com/your-repo/pachong.git
 cd pachong
 pip install -r requirements.txt
-playwright install chromium  # 安装浏览器，只需运行一次 / Install browser, run only once
+patchright install chromium  # 安装浏览器，只需运行一次 / Install browser, run only once
 ```
 
 如果你想使用系统已安装的 Chrome，可以在配置中指定 `chrome_path`。
 
 If you want to use your system's existing Chrome installation, you can specify `chrome_path` in the configuration.
+
+## Architecture / 项目架构
+
+```
+pachong/
+  __init__.py          # 向后兼容入口 / Backward-compatible entry point
+  __main__.py          # CLI 入口: python -m pachong --guide/--validate/--list
+  crawler.py           # 编排器 / Orchestrator (~180 lines)
+  config.py            # 常量、UA池(31+)、平台头模板 / Constants, UA pool, headers
+  models.py            # 数据模型 / Data models (CrawlResult, VideoResult, etc.)
+  fetcher.py           # 统一抓取器 / Unified fetcher (Session池 + 重试 + 限速)
+  proxy.py             # 代理池(域名级冷却) / Proxy pool (domain-level cooldown)
+  cookie.py            # Cookie池 + 验证 + 引导 / Cookie pool + validation + guides
+  scroll.py            # 滚动提取逻辑 / Scroll-and-extract logic
+  output.py            # 输出(批量Excel/JSONL/SQLite) / Output writers
+  utils.py             # 指纹管理 + 工具函数 / Fingerprint manager + utilities
+  auto_cookie.py       # 自动Cookie获取 / Automated cookie acquisition [NEW]
+  cleaner.py           # 数据清洗 / Data cleaning and normalization [NEW]
+  distributed.py       # 分布式支持 / Distributed crawling with Redis [NEW]
+  monitor.py           # 监控告警 / Monitoring and alerting [NEW]
+  platforms/
+    __init__.py        # 平台注册表 / Platform registry
+    base.py            # 基类模板方法 / Base class template method
+    bilibili.py        # WBI签名API / WBI-signed API
+    wechat.py          # 公众号文章 / WeChat articles
+    xiaohongshu.py     # 多策略提取 / Multi-strategy extraction
+    douyin.py          # 浏览器滚动 / Browser scrolling
+    kuaishou.py        # XHR捕获 / XHR capture
+    taobao.py          # 淘宝商品 / Taobao products
+    jd.py              # 京东商品 / JD products
+    tieba.py           # 贴吧(静态HTML) / Tieba (static HTML)
+    zhihu.py           # 知乎 / Zhihu
+    weibo.py           # 微博 / Weibo
+```
+
+向后兼容：`from pachong import PachongCrawler` 仍然可用。
+Backward compatible: `from pachong import PachongCrawler` still works.
 
 ## Quick Start / 快速开始
 
@@ -176,6 +227,9 @@ Automatically rotates and skips invalid cookies.
 | Kuaishou / 快手 | **Yes** | https://www.kuaishou.com/ |
 | Taobao / 淘宝 | **Yes** | https://login.taobao.com/ |
 | JD / 京东 | **Yes** | https://www.jd.com/ |
+| Zhihu / 知乎 | Recommended | https://www.zhihu.com/ |
+| Weibo / 微博 | **Yes** | https://weibo.com/ |
+| Baidu Tieba / 百度贴吧 | No | - |
 
 ### Built-in Cookie Guide / 内置 Cookie 引导
 
@@ -250,6 +304,20 @@ print(result['tips'])    # Human-readable feedback
 - **Validity**: ~3-7 days
 - **Tip**: JD cookies are more durable than Taobao
 
+#### Zhihu / 知乎
+- **Login URL**: https://www.zhihu.com/
+- **Key cookie fields**: `z_c0`, `d_c0`, `KMSession`
+- **Special steps**: Login and perform a search, then copy cookie from search request
+- **Validity**: ~7-14 days
+- **Tip**: Zhihu works without cookies for basic access, but cookies help avoid rate limiting
+
+#### Weibo / 微博
+- **Login URL**: https://weibo.com/
+- **Key cookie fields**: `SUB`, `SUBP`, `ALF`, `SSOLoginState`
+- **Special steps**: Login and search for a keyword, then copy cookie from search request
+- **Validity**: ~1-7 days
+- **Tip**: Weibo strictly requires cookies for search; always use with cookie_pool + proxies
+
 ### How to verify cookie works / 如何验证 Cookie 是否有效
 
 **Method 1: Built-in validator**
@@ -281,17 +349,203 @@ else:
 
 This project follows these defaults:
 
-- Default request delay: 5-15 seconds between requests
+- Default request delay: 5-15 seconds between requests (per-domain rate limiting: taobao=8s, douyin=5s, etc.)
 - Default: respect robots.txt Disallow rules
 - Automatic deduplication: don't re-crawl already crawled URLs
+- 31+ User-Agent rotation with full browser fingerprint spoofing
+- Domain-level proxy cooldown (proxy failure on one site doesn't affect others)
 - You can change these defaults in configuration, but it's your responsibility to comply with laws and website terms.
 
 本项目遵循以下默认设置：
-- 默认请求延迟：5-15 秒间隔
+- 默认请求延迟：5-15 秒间隔（域名级限速：淘宝 8s、抖音 5s 等）
 - 默认：遵守 robots.txt 禁止规则
 - 自动去重：不重复爬取已爬过的 URL
+- 31+ User-Agent 轮换 + 完整浏览器指纹伪装
+- 域名级代理冷却（代理在某站失败不影响其他站使用）
 - 你可以在配置中更改这些默认值，但遵守法律和网站条款是你的责任。
+
+## CLI Tools / 命令行工具
+
+### Cookie Guide & Validator / Cookie 引导与验证
+
+```bash
+# List supported platforms
+python -m pachong --list
+
+# Show cookie acquisition guide for a platform
+python -m pachong --guide xiaohongshu
+python -m pachong --guide all
+
+# Validate a cookie before using it
+python -m pachong --validate xiaohongshu "your-cookie-string"
+```
+
+Or use the interactive wizard / 或使用交互式向导:
+
+```bash
+python get_cookies.py
+```
+
+## Advanced Features / 高级功能
+
+### Automated Cookie Acquisition / 自动Cookie获取
+
+```python
+from pachong.auto_cookie import AutoCookie
+
+# Get cookie for a single platform
+auto = AutoCookie()
+cookie = await auto.get_cookie('xiaohongshu')
+
+# Interactive mode for multiple platforms
+cookies = await auto.get_cookies_interactive(['xiaohongshu', 'douyin', 'taobao'])
+
+# Load saved cookies
+auto = AutoCookie(save_path='./cookies.json')
+cookies = auto.load_cookies()
+```
+
+### Data Cleaning / 数据清洗
+
+```python
+from pachong.cleaner import DataCleaner, clean_batch
+
+# Clean a batch of results
+cleaner = DataCleaner(
+    remove_html=True,
+    normalize_whitespace=True,
+    mask_sensitive=False,
+    dedup_by_url=True,
+    min_content_length=10,
+)
+cleaned = cleaner.clean_batch(raw_results)
+
+# Convenience function
+cleaned = clean_batch(raw_results)
+
+# Clean single text
+from pachong.cleaner import clean_text
+cleaned = clean_text('<p>Hello <b>World</b></p>')
+# Result: "Hello World"
+```
+
+### Distributed Crawling / 分布式爬取
+
+```bash
+# Install Redis dependency
+pip install pachong[distributed]
+```
+
+```python
+from pachong.distributed import DistributedCrawler, Worker
+
+# Master node: distribute jobs
+master = DistributedCrawler(redis_url='redis://localhost:6379')
+job_ids = await master.distribute_jobs(['AI', 'Python', 'Machine Learning'], platform='bilibili')
+results = await master.wait_for_completion()
+
+# Worker node: process jobs
+worker = Worker(redis_url='redis://localhost:6379')
+worker.register_handler('bilibili', my_handler)
+await worker.start()
+
+# Or use convenience function
+from pachong.distributed import run_distributed_crawl
+results = await run_distributed_crawl(
+    keywords=['AI', 'Python'],
+    platform='bilibili',
+    redis_url='redis://localhost:6379',
+    num_workers=4,
+)
+```
+
+### Monitoring & Alerts / 监控告警
+
+```python
+from pachong.monitor import CrawlMonitor, AlertRule, LogNotifier, EmailNotifier
+
+# Create monitor
+monitor = CrawlMonitor()
+monitor.start()
+
+# Add alert rules
+monitor.add_alert_rule(AlertRule(
+    name='high_error_rate',
+    condition='error_rate',
+    threshold=0.5,
+    platform='xiaohongshu',
+    cooldown=300,
+))
+
+# Add notifiers
+monitor.add_notifier(LogNotifier())
+monitor.add_notifier(EmailNotifier(
+    smtp_host='smtp.gmail.com',
+    smtp_port=587,
+    username='your@gmail.com',
+    password='your-password',
+    recipients=['admin@example.com'],
+))
+
+# Record metrics (usually done automatically)
+monitor.record_request('xiaohongshu', success=True, duration=1.5)
+monitor.record_request('douyin', success=False, duration=5.0, error='Timeout')
+
+# Get statistics
+stats = monitor.get_stats()
+print(f"Total requests: {stats['total_requests']}")
+print(f"Success rate: {stats['total_successful'] / stats['total_requests']:.2%}")
+
+# Export stats
+monitor.export_stats('crawl_stats.json')
+```
+
+### Progress Tracking / 进度追踪
+
+```python
+from pachong.monitor import CrawlProgressTracker
+
+def on_progress(stats):
+    print(f"Progress: {stats['progress']:.1%} ({stats['completed']}/{stats['total_keywords']})")
+    print(f"Results: {stats['total_results']}")
+    print(f"ETA: {stats['estimated_remaining']:.0f}s")
+
+tracker = CrawlProgressTracker(
+    total_keywords=10,
+    platform='xiaohongshu',
+    on_update=on_progress,
+)
+tracker.start()
+
+# Update progress
+tracker.on_keyword_start('AI')
+# ... crawl ...
+tracker.on_keyword_complete('AI', results=50)
+```
+
+## Testing / 测试
+
+```bash
+# Run all tests (no browser or network needed)
+pip install pytest pytest-asyncio
+pytest tests/ -v
+```
+
+## Contributing / 贡献
+
+欢迎提交 Issue 和 Pull Request！
+
+1. Fork 本仓库
+2. 创建你的特性分支 (`git checkout -b feature/AmazingFeature`)
+3. 提交你的改动 (`git commit -m 'Add some AmazingFeature'`)
+4. 推送到分支 (`git push origin feature/AmazingFeature`)
+5. 打开一个 Pull Request
+
+## Contributors / 贡献者
+
+- **majiabin2020** - 项目创建者和主要维护者
+  - GitHub: [@majiabin2020](https://github.com/majiabin2020)
 
 ## License / 许可证
 
-MIT
+MIT License - 详见 [LICENSE](LICENSE) 文件
